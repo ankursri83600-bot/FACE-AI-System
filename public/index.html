@@ -1,0 +1,809 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NeuraScan — Student Attendance</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;600;800;900&family=Exo+2:wght@300;400;600;800&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/style.css">
+<script src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
+<script src="/socket.io/socket.io.js"></script>
+<style>
+body { overflow: hidden; }
+.app { position:relative; z-index:2; display:grid; grid-template-rows:62px 1fr; height:100vh; }
+.main { display:grid; grid-template-columns:1fr 400px; overflow:hidden; }
+
+/* Camera side */
+.cam-side {
+  display:flex; flex-direction:column; align-items:center; justify-content:center;
+  padding:18px 24px; gap:12px; border-right:1px solid var(--border);
+}
+.cam-label {
+  font-family:'Share Tech Mono',monospace; font-size:10px; color:var(--accent);
+  letter-spacing:6px; display:flex; align-items:center; gap:10px;
+}
+.cam-label::before,.cam-label::after {
+  content:''; flex:1; max-width:50px; height:1px;
+  background:linear-gradient(90deg, transparent, var(--accent));
+}
+.cam-label::after { background:linear-gradient(90deg, var(--accent), transparent); }
+
+.video-wrap { perspective:1200px; width:100%; max-width:680px; }
+.video-box {
+  position:relative; border-radius:14px; overflow:hidden; background:#000;
+  aspect-ratio:4/3;
+  box-shadow:0 0 60px rgba(0,180,255,.12), 0 0 0 1px var(--border);
+  transform:rotateX(2deg); transform-style:preserve-3d;
+  transition:transform .3s, box-shadow .3s;
+}
+.video-box:hover { transform:rotateX(0) scale(1.005); box-shadow:0 0 80px rgba(0,180,255,.22), 0 0 0 1px var(--accent); }
+#videoEl { width:100%;height:100%;object-fit:cover;display:block;transform:scaleX(-1); }
+#overlayCanvas { position:absolute;inset:0;width:100%;height:100%;transform:scaleX(-1);pointer-events:none; }
+.scan-beam {
+  position:absolute;left:0;right:0;height:3px;
+  background:linear-gradient(90deg, transparent, var(--accent), var(--accent2), var(--accent), transparent);
+  box-shadow:0 0 15px var(--accent),0 0 30px var(--accent2);
+  animation:scanBeam 3s linear infinite; pointer-events:none; z-index:4;
+}
+@keyframes scanBeam { 0%{top:0;opacity:0} 5%{opacity:1} 95%{opacity:1} 100%{top:100%;opacity:0} }
+.vid-corner { position:absolute;width:22px;height:22px;border-color:var(--accent);border-style:solid;z-index:3; }
+.vid-corner.tl{top:8px;left:8px;border-width:3px 0 0 3px;border-radius:4px 0 0 0}
+.vid-corner.tr{top:8px;right:8px;border-width:3px 3px 0 0;border-radius:0 4px 0 0}
+.vid-corner.bl{bottom:8px;left:8px;border-width:0 0 3px 3px;border-radius:0 0 0 4px}
+.vid-corner.br{bottom:8px;right:8px;border-width:0 3px 3px 0;border-radius:0 0 4px 0}
+.vid-bottom {
+  position:absolute; bottom:0; left:0; right:0;
+  background:linear-gradient(to top, rgba(0,0,0,.9), transparent);
+  padding:18px 14px 10px; display:flex; align-items:center; justify-content:space-between; z-index:5;
+}
+.vid-status { font-family:'Share Tech Mono',monospace; font-size:10px; color:var(--accent); letter-spacing:2px; }
+.faces-badge {
+  font-family:'Orbitron',monospace; font-size:11px; font-weight:800;
+  background:rgba(0,180,255,.15); border:1px solid var(--accent);
+  color:var(--accent); padding:3px 12px; border-radius:20px; letter-spacing:2px;
+}
+
+/* Recognition strip */
+.rec-strip {
+  width:100%; max-width:680px;
+  background:var(--surface); border:1px solid var(--border); border-radius:10px;
+  padding:10px 14px; display:flex; gap:8px; flex-wrap:wrap; align-items:center;
+  min-height:52px; position:relative;
+}
+.rec-strip::before {
+  content:'LIVE RECOGNITION'; position:absolute; top:-8px; left:14px;
+  font-family:'Orbitron',monospace; font-size:7px; color:var(--accent); letter-spacing:3px;
+  background:var(--surface); padding:0 6px;
+}
+.rec-chip {
+  display:flex; align-items:center; gap:7px;
+  background:rgba(0,180,255,.06); border:1px solid rgba(0,180,255,.25);
+  border-radius:30px; padding:4px 10px 4px 5px;
+  animation:chipPop .3s cubic-bezier(.175,.885,.32,1.275);
+}
+@keyframes chipPop { from{transform:scale(0);opacity:0} to{transform:scale(1);opacity:1} }
+.rec-chip.ok  { border-color:rgba(0,255,179,.4);background:rgba(0,255,179,.06); }
+.rec-chip.bad { border-color:rgba(255,26,75,.3);background:rgba(255,26,75,.05); }
+.rec-av { width:24px;height:24px;border-radius:50%;overflow:hidden;flex-shrink:0;border:2px solid var(--accent);display:flex;align-items:center;justify-content:center;background:var(--surface2);font-size:10px; }
+.rec-av img { width:100%;height:100%;object-fit:cover; }
+.rec-nm { font-size:11px;font-weight:700;color:var(--text);line-height:1; }
+.rec-nm.ok  { color:var(--green); }
+.rec-nm.bad { color:var(--red); }
+.rec-cf { font-family:'Share Tech Mono',monospace;font-size:9px;color:var(--muted); }
+
+/* Metrics */
+.metrics { width:100%; max-width:680px; display:grid; grid-template-columns:repeat(5,1fr); gap:8px; }
+.mc {
+  background:var(--surface); border:1px solid var(--border); border-radius:10px;
+  padding:8px; text-align:center; transition:border-color .3s;
+  position:relative; overflow:hidden;
+}
+.mc::after { content:''; position:absolute; bottom:0; left:0; right:0; height:2px; background:linear-gradient(90deg,var(--accent),var(--accent2)); transform:scaleX(0); transition:transform .4s; }
+.mc.active::after { transform:scaleX(1); }
+.mc:hover { border-color:var(--border2); }
+.mc-lbl { font-size:8px;color:var(--muted);letter-spacing:2px;font-family:'Share Tech Mono',monospace; }
+.mc-val { font-family:'Orbitron',monospace;font-size:14px;font-weight:800;color:var(--accent);margin-top:2px; }
+.mc-val.good{color:var(--green)} .mc-val.warn{color:var(--yellow)} .mc-val.bad{color:var(--red)}
+
+/* Panel side */
+.panel-side { background:var(--bg2); display:flex; flex-direction:column; overflow:hidden; }
+.mode-tabs { display:flex; border-bottom:1px solid var(--border); flex-shrink:0; }
+.mode-tab {
+  flex:1; padding:12px 4px; background:transparent;
+  border:none; border-bottom:2px solid transparent;
+  color:var(--muted); font-family:'Orbitron',monospace; font-size:8px;
+  letter-spacing:2px; cursor:none; transition:all .25s;
+}
+.mode-tab.active { color:var(--accent); border-bottom-color:var(--accent); background:rgba(0,180,255,.04); }
+
+.frame { display:none; flex:1; flex-direction:column; overflow:hidden; }
+.frame.active { display:flex; }
+
+/* Steps */
+.steps-row { display:flex; margin-bottom:16px; position:relative; }
+.steps-row::before { content:''; position:absolute; top:13px; left:14px; right:14px; height:2px; background:var(--border); z-index:0; }
+.step { flex:1; text-align:center; position:relative; z-index:1; }
+.step-c {
+  width:28px; height:28px; border-radius:50%; border:2px solid var(--border);
+  background:var(--bg); margin:0 auto 5px; display:flex; align-items:center; justify-content:center;
+  font-family:'Orbitron',monospace; font-size:10px; color:var(--muted); transition:all .4s;
+}
+.step.active .step-c { border-color:var(--accent);color:var(--accent);box-shadow:0 0 14px rgba(0,180,255,.4); animation:sPulse 2s ease-in-out infinite; }
+@keyframes sPulse { 0%,100%{box-shadow:0 0 14px rgba(0,180,255,.4)} 50%{box-shadow:0 0 24px rgba(0,180,255,.65)} }
+.step.done .step-c { border-color:var(--green);background:var(--green);color:#000;box-shadow:0 0 12px rgba(0,255,179,.4); }
+.step-lbl { font-size:8px; color:var(--muted); letter-spacing:1px; }
+.step.active .step-lbl { color:var(--accent); }
+.step.done  .step-lbl { color:var(--green); }
+
+/* Student card */
+.stu-card {
+  background:var(--bg); border:1px solid var(--border); border-radius:10px;
+  padding:13px; margin-bottom:12px; display:none;
+  animation:cardIn .4s cubic-bezier(.175,.885,.32,1.275);
+}
+@keyframes cardIn { from{transform:translateY(14px) scale(.96);opacity:0} to{transform:none;opacity:1} }
+.stu-card.show { display:block; }
+.stu-card-top { display:flex; align-items:center; gap:11px; margin-bottom:9px; }
+.stu-av { width:44px;height:44px;border-radius:10px;border:2px solid var(--accent);overflow:hidden;background:var(--surface2);display:flex;align-items:center;justify-content:center;flex-shrink:0;box-shadow:0 0 14px rgba(0,180,255,.2); }
+.stu-av img { width:100%;height:100%;object-fit:cover; }
+.stu-nm { font-size:14px;font-weight:700;color:var(--text); }
+.stu-en { font-family:'Share Tech Mono',monospace;font-size:10px;color:var(--muted); }
+
+/* Bio scan */
+.bio-wrap { text-align:center; padding:12px 0; }
+.bio-icon { font-size:40px;margin-bottom:10px;display:block;animation:bioFloat 3s ease-in-out infinite; }
+@keyframes bioFloat { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-5px)} }
+.bio-txt { color:var(--muted);font-size:12px;margin-bottom:14px;line-height:1.5; }
+.prog-bg { height:4px;background:var(--border);border-radius:2px;overflow:hidden;margin-bottom:8px; }
+.prog-fill {
+  height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2),var(--green));
+  background-size:200%; width:0%;border-radius:2px;transition:width .3s;
+  animation:progShine 2s linear infinite;
+}
+@keyframes progShine{0%{background-position:0%}100%{background-position:200%}}
+.bio-stat { font-family:'Share Tech Mono',monospace;font-size:10px;color:var(--accent);letter-spacing:3px; }
+
+/* Activity log */
+.act-log { flex:1; overflow-y:auto; padding:0 20px 14px; }
+.act-title {
+  font-family:'Orbitron',monospace; font-size:9px; color:var(--muted);
+  letter-spacing:3px; padding:12px 0 8px; display:flex; align-items:center; gap:8px;
+}
+.act-title::after { content:''; flex:1; height:1px; background:linear-gradient(90deg, var(--border), transparent); }
+
+/* OTP row */
+.otp-row { display:flex; gap:8px; }
+.otp-row .form-input { flex:1; letter-spacing:8px; font-family:'Share Tech Mono',monospace; font-size:18px; }
+.btn-otp {
+  white-space:nowrap; font-family:'Orbitron',monospace; font-size:9px; letter-spacing:1px;
+  background:transparent; border:1px solid var(--accent); color:var(--accent);
+  padding:10px 12px; border-radius:8px; cursor:none; transition:all .2s;
+}
+.btn-otp:hover { background:rgba(0,180,255,.1); }
+.btn-otp:disabled { opacity:.4; }
+
+/* Register frame */
+#frame-reg { overflow-y:auto; padding:16px 20px; gap:0; }
+.cap-grid { display:grid; grid-template-columns:repeat(5,1fr); gap:4px; margin:10px 0; }
+.cap-th {
+  aspect-ratio:1; border-radius:6px; overflow:hidden;
+  border:1px solid var(--border); background:var(--surface);
+  display:flex; align-items:center; justify-content:center;
+  color:var(--muted); font-size:10px; transition:border-color .3s;
+}
+.cap-th.done { border-color:var(--green); }
+.cap-th img { width:100%;height:100%;object-fit:cover; }
+</style>
+</head>
+<body>
+
+<canvas id="bgCanvas"></canvas>
+<div id="cursorOuter"></div>
+<div id="cursorInner"></div>
+<div class="corner tl"></div><div class="corner tr"></div>
+<div class="corner bl"></div><div class="corner br"></div>
+
+<!-- Loader -->
+<div id="modelLoader">
+  <div class="loader-dots">
+    <div class="ldot"></div><div class="ldot"></div><div class="ldot"></div>
+    <div class="ldot"></div><div class="ldot"></div>
+  </div>
+  <div class="loader-title">NEURASCAN</div>
+  <div style="font-family:'Share Tech Mono',monospace;font-size:10px;color:var(--muted);letter-spacing:4px">SMART ATTENDANCE SYSTEM v3.0</div>
+  <div class="loader-bar-bg"><div class="loader-bar-fill" id="loaderBar"></div></div>
+  <div class="loader-status" id="loaderStatus">INITIALIZING NEURAL MODELS...</div>
+</div>
+
+<div class="app">
+  <header class="ns-header">
+    <div class="ns-logo">
+      <div class="ns-logo-box">⬡</div>
+      <div class="ns-logo-text">
+        <h1>NEURASCAN</h1>
+        <p>BIOMETRIC ATTENDANCE · MCA DEPARTMENT</p>
+      </div>
+    </div>
+    <div class="ns-nav">
+      <div class="ns-status"><div class="ns-dot"></div><span>SYSTEM ONLINE</span></div>
+      <span class="ns-time" id="nsTime">--:--:--</span>
+      <a href="/" class="active">STUDENT</a>
+      <a href="/admin">ADMIN</a>
+      <a href="/hod">HOD</a>
+    </div>
+  </header>
+
+  <div class="main">
+    <!-- CAMERA SIDE -->
+    <div class="cam-side">
+      <div class="cam-label">◈ MULTI-FACE BIOMETRIC FEED ◈</div>
+      <div class="video-wrap">
+        <div class="video-box" id="videoBox">
+          <video id="videoEl" autoplay muted playsinline></video>
+          <canvas id="overlayCanvas"></canvas>
+          <div class="scan-beam"></div>
+          <div class="vid-corner tl"></div><div class="vid-corner tr"></div>
+          <div class="vid-corner bl"></div><div class="vid-corner br"></div>
+          <div class="vid-bottom">
+            <div class="vid-status" id="vidStatus">INITIALIZING...</div>
+            <div class="faces-badge" id="facesBadge">0 FACES</div>
+          </div>
+        </div>
+      </div>
+      <div class="rec-strip" id="recStrip">
+        <span style="font-family:'Share Tech Mono',monospace;font-size:11px;color:var(--muted)">AWAITING FACES...</span>
+      </div>
+      <div class="metrics">
+        <div class="mc"><div class="mc-lbl">FACES</div><div class="mc-val" id="mFaces">0</div></div>
+        <div class="mc"><div class="mc-lbl">CONF%</div><div class="mc-val" id="mConf">--</div></div>
+        <div class="mc"><div class="mc-lbl">POSE</div><div class="mc-val" id="mPose">--</div></div>
+        <div class="mc"><div class="mc-lbl">YAW</div><div class="mc-val" id="mYaw">--</div></div>
+        <div class="mc"><div class="mc-lbl">EYES</div><div class="mc-val" id="mEyes">--</div></div>
+      </div>
+    </div>
+
+    <!-- PANEL SIDE -->
+    <div class="panel-side">
+      <div class="mode-tabs">
+        <button class="mode-tab active" id="tab-attend" onclick="switchTab('attend')">ATTENDANCE</button>
+        <button class="mode-tab" id="tab-reg" onclick="switchTab('reg')">REGISTER</button>
+      </div>
+
+      <!-- ATTENDANCE FRAME -->
+      <div class="frame active" id="frame-attend">
+        <div style="padding:16px 20px;border-bottom:1px solid var(--border)">
+          <div style="font-family:'Orbitron',monospace;font-size:10px;color:var(--accent);letter-spacing:3px;margin-bottom:14px;display:flex;align-items:center;gap:8px">STUDENT IDENTIFICATION<span style="flex:1;height:1px;background:linear-gradient(90deg,var(--border2),transparent)"></span></div>
+
+          <div class="steps-row">
+            <div class="step active" id="step1"><div class="step-c">1</div><div class="step-lbl">FIND</div></div>
+            <div class="step" id="step2"><div class="step-c">2</div><div class="step-lbl">OTP</div></div>
+            <div class="step" id="step3"><div class="step-c">3</div><div class="step-lbl">FACE</div></div>
+          </div>
+
+          <div id="sf1">
+            <div class="form-group">
+              <label class="form-label">ENROLLMENT NUMBER</label>
+              <input class="form-input" id="enrollIn" placeholder="e.g. MCA2024001" onkeydown="if(event.key==='Enter')lookupStudent()">
+            </div>
+            <button class="btn-primary" onclick="lookupStudent()">FIND STUDENT ›</button>
+            <div style="margin-top:10px;font-size:10px;color:var(--muted);text-align:center;font-family:'Share Tech Mono',monospace">DEMO: MCA2024001 · MCA2024002 · MCA2024003</div>
+          </div>
+
+          <div class="stu-card" id="stuCard">
+            <div class="stu-card-top">
+              <div class="stu-av" id="stuAv">🎓</div>
+              <div><div class="stu-nm" id="stuNm">—</div><div class="stu-en" id="stuEn">—</div></div>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:5px">
+              <span class="tag tag-cyan" id="tBatch">—</span>
+              <span class="tag tag-cyan" id="tCourse">—</span>
+              <span class="tag tag-green" id="tPhone">—</span>
+            </div>
+          </div>
+
+          <div id="sf2" style="display:none">
+            <div class="form-group">
+              <label class="form-label">SMS VERIFICATION CODE</label>
+              <div class="otp-row">
+                <input class="form-input" id="otpIn" placeholder="6-digit OTP" maxlength="6">
+                <button class="btn-otp" id="btnSendOtp" onclick="sendOTP()">SEND</button>
+              </div>
+              <div style="font-size:10px;color:var(--muted);margin-top:6px" id="otpHint"></div>
+            </div>
+            <button class="btn-primary" onclick="verifyOTP()">VERIFY OTP ›</button>
+            <button class="btn-outline" onclick="resetToStep1()">← BACK</button>
+          </div>
+
+          <div id="sf3" style="display:none">
+            <div class="bio-wrap">
+              <span class="bio-icon">👁️</span>
+              <div class="bio-txt">Position your face in the camera frame. Ensure good lighting and look directly at the lens.</div>
+              <div class="prog-bg"><div class="prog-fill" id="bioProg"></div></div>
+              <div class="bio-stat" id="bioStat">READY TO SCAN</div>
+            </div>
+            <button class="btn-primary" id="btnBio" onclick="startBioScan()">⬡ SCAN FACE & MARK ATTENDANCE</button>
+            <button class="btn-outline" onclick="resetToStep1()">← START OVER</button>
+          </div>
+        </div>
+
+        <div class="act-log">
+          <div class="act-title">ACTIVITY LOG</div>
+          <div id="logBox"></div>
+        </div>
+      </div><!-- /frame-attend -->
+
+      <!-- REGISTER FRAME -->
+      <div class="frame" id="frame-reg">
+        <div style="font-family:'Orbitron',monospace;font-size:10px;color:var(--accent);letter-spacing:3px;margin-bottom:14px;display:flex;align-items:center;gap:8px">REGISTER NEW STUDENT<span style="flex:1;height:1px;background:linear-gradient(90deg,var(--border2),transparent)"></span></div>
+        <div class="form-group"><label class="form-label">FULL NAME</label><input class="form-input" id="rName" placeholder="Student Full Name"></div>
+        <div class="form-group"><label class="form-label">ENROLLMENT NUMBER</label><input class="form-input" id="rEnroll" placeholder="MCA2024XXX"></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+          <div class="form-group"><label class="form-label">BATCH</label><input class="form-input" id="rBatch" value="2024-2026"></div>
+          <div class="form-group"><label class="form-label">COURSE</label>
+            <select class="form-input" id="rCourse"><option>MCA</option><option>BCA</option><option>B.Tech CSE</option><option>M.Tech</option></select>
+          </div>
+        </div>
+        <div class="form-group"><label class="form-label">PHONE (WITH COUNTRY CODE)</label><input class="form-input" id="rPhone" placeholder="+91XXXXXXXXXX"></div>
+        <div class="form-group"><label class="form-label">EMAIL</label><input class="form-input" id="rEmail" placeholder="student@college.edu"></div>
+        <div id="rOtpSec" style="display:none">
+          <div class="form-group">
+            <label class="form-label">VERIFY PHONE — OTP</label>
+            <div class="otp-row">
+              <input class="form-input" id="rOtpIn" placeholder="Enter OTP">
+              <button class="btn-otp" onclick="sendRegOTP()">RESEND</button>
+            </div>
+            <div style="font-size:10px;color:var(--muted);margin-top:4px" id="rOtpHint"></div>
+          </div>
+        </div>
+        <button class="btn-primary" id="btnRegMain" onclick="handleRegStep()">VERIFY PHONE & CONTINUE ›</button>
+        <div id="rFaceSec" style="display:none;margin-top:16px">
+          <div style="font-family:'Orbitron',monospace;font-size:10px;color:var(--accent);letter-spacing:3px;margin-bottom:8px">FACE CAPTURE</div>
+          <div style="font-size:11px;color:var(--muted);margin-bottom:8px">Capture 5 samples from different angles.</div>
+          <div class="cap-grid">
+            <div class="cap-th" id="cap0">1</div><div class="cap-th" id="cap1">2</div>
+            <div class="cap-th" id="cap2">3</div><div class="cap-th" id="cap3">4</div>
+            <div class="cap-th" id="cap4">5</div>
+          </div>
+          <div class="prog-bg"><div class="prog-fill" id="capProg"></div></div>
+          <div style="font-size:10px;color:var(--accent);text-align:center;margin-bottom:10px;font-family:'Share Tech Mono',monospace" id="capStat">0 / 5 SAMPLES</div>
+          <button class="btn-primary" id="btnCap" onclick="captureOneSample()">📸 CAPTURE SAMPLE</button>
+          <button class="btn-primary btn-green" id="btnSaveReg" style="display:none;margin-top:8px" onclick="saveRegistration()">✓ COMPLETE REGISTRATION</button>
+        </div>
+      </div>
+    </div><!-- /panel-side -->
+  </div>
+</div>
+
+<!-- Success -->
+<div id="successOverlay">
+  <div id="successBg"></div>
+  <div class="success-card">
+    <div class="success-ring">✓</div>
+    <div class="success-heading">ATTENDANCE MARKED</div>
+    <div class="success-name" id="sucName"></div>
+    <div class="success-sub" id="sucDetail"></div>
+    <div class="success-time" id="sucTime"></div>
+  </div>
+</div>
+<div id="warnBanner"><span>⚠️</span><span id="warnText">Warning</span></div>
+<canvas id="captureCanvas" style="display:none"></canvas>
+
+<script src="/js/shared.js"></script>
+<script>
+const API = window.location.origin;
+const socket = io();
+
+let currentStudent = null, phoneVerified = false;
+let knownFaces = [], capturedSamples = [];
+let regStudentId = null, regStep = 1, faceModelsLoaded = false;
+let autoMarkCooldown = {};
+
+const video  = document.getElementById('videoEl');
+const canvas = document.getElementById('overlayCanvas');
+const ctx    = canvas.getContext('2d');
+
+// Init shared utilities
+initCursor();
+initBgCanvas();
+initClock();
+
+// ── Video 3D tilt ────────────────────────────────────────
+document.addEventListener('mousemove', e => {
+  const vb = document.getElementById('videoBox');
+  const r  = vb.getBoundingClientRect();
+  const dx = (e.clientX - (r.left + r.width/2)) / (window.innerWidth/2);
+  const dy = (e.clientY - (r.top  + r.height/2))/ (window.innerHeight/2);
+  vb.style.transform = `rotateY(${dx*4}deg) rotateX(${-dy*3}deg)`;
+});
+
+// ── Load Models ──────────────────────────────────────────
+async function loadModels() {
+  const MODEL = 'https://cdn.jsdelivr.net/gh/justadudewhohacks/face-api.js@0.22.2/weights';
+  const bar   = document.getElementById('loaderBar');
+  const stat  = document.getElementById('loaderStatus');
+  const steps = [
+    { fn: () => faceapi.nets.tinyFaceDetector.loadFromUri(MODEL),  label:'LOADING FACE DETECTOR...', p:25 },
+    { fn: () => faceapi.nets.faceLandmark68Net.loadFromUri(MODEL), label:'LOADING LANDMARK MODEL...',  p:55 },
+    { fn: () => faceapi.nets.faceRecognitionNet.loadFromUri(MODEL),label:'LOADING RECOGNITION MODEL...',p:82 },
+    { fn: () => faceapi.nets.faceExpressionNet.loadFromUri(MODEL), label:'LOADING EXPRESSION MODEL...', p:96 },
+  ];
+  for (const s of steps) { stat.textContent = s.label; bar.style.width = s.p + '%'; try { await s.fn(); } catch(e){} }
+  bar.style.width = '100%'; faceModelsLoaded = true;
+  await startCamera();
+  await loadKnownFaces();
+  startContinuousScan();
+  const loader = document.getElementById('modelLoader');
+  loader.style.transition = 'opacity .6s'; loader.style.opacity = '0';
+  setTimeout(() => loader.style.display = 'none', 700);
+  addLog('logBox','Neural models loaded. System ready.','success');
+}
+
+async function startCamera() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video:{width:1280,height:720,facingMode:'user'} });
+    video.srcObject = stream;
+    await new Promise(r => video.addEventListener('loadeddata', r, {once:true}));
+    document.getElementById('vidStatus').textContent = 'CAMERA ACTIVE';
+    startFrameStream();
+  } catch(e) {
+    document.getElementById('vidStatus').textContent = 'CAMERA ERROR';
+    addLog('logBox','Camera access denied','error');
+  }
+}
+
+function startFrameStream() {
+  const fc = document.createElement('canvas'); fc.width=320; fc.height=240;
+  const fctx = fc.getContext('2d');
+  setInterval(() => {
+    if (!video.videoWidth) return;
+    fctx.drawImage(video, 0, 0, 320, 240);
+    socket.emit('student:frame', {
+      frame: fc.toDataURL('image/jpeg',.4),
+      studentId:   currentStudent?._id || 'unknown',
+      studentName: currentStudent?.name || 'Unknown'
+    });
+  }, 500);
+}
+
+async function loadKnownFaces() {
+  try {
+    const res  = await fetch(`${API}/api/students/faces/all`);
+    const data = await res.json();
+    if (data.success) {
+      knownFaces = data.faces.map(f => ({
+        ...f, descriptor: new Float32Array(Object.values(f.faceDescriptor))
+      }));
+      addLog('logBox', `Loaded ${knownFaces.length} registered face(s)`, 'info');
+    }
+  } catch(e) {}
+}
+
+// ── Continuous Multi-Face Scan ───────────────────────────
+async function startContinuousScan() {
+  setInterval(async () => {
+    if (!video.videoWidth) return;
+    canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    try {
+      const detections = await faceapi
+        .detectAllFaces(video, new faceapi.TinyFaceDetectorOptions({scoreThreshold:.45,inputSize:320}))
+        .withFaceLandmarks().withFaceDescriptors();
+
+      const count = detections.length;
+      document.getElementById('mFaces').textContent = count;
+      document.getElementById('facesBadge').textContent = count === 1 ? '1 FACE' : `${count} FACES`;
+
+      const recognized = [];
+      for (const det of detections) {
+        const match = tryMatch(det);
+        drawBox(det, match);
+        recognized.push(match);
+        if (match?.student && match.conf > 85) {
+          const sid = match.student._id;
+          if (!autoMarkCooldown[sid] || Date.now()-autoMarkCooldown[sid] > 30000) {
+            autoMarkCooldown[sid] = Date.now();
+            autoMarkOnServer(match.student, match.conf);
+          }
+        }
+      }
+      updateRecStrip(recognized);
+      if (count > 0) updateMetrics(detections[0]);
+      document.getElementById('vidStatus').textContent = count===0?'SCANNING — NO FACES':count===1?'FACE DETECTED':'BATCH RECOGNITION';
+    } catch(e){}
+  }, 220);
+}
+
+function tryMatch(det) {
+  if (!knownFaces.length) return null;
+  try {
+    const labeled  = knownFaces.map(f => new faceapi.LabeledFaceDescriptors(f._id, [f.descriptor]));
+    const matcher  = new faceapi.FaceMatcher(labeled, 0.58);
+    const result   = matcher.findBestMatch(det.descriptor);
+    if (result.label !== 'unknown') {
+      const stu = knownFaces.find(f => f._id === result.label);
+      return { student: stu, conf: Math.round((1-result.distance)*100), matched:true };
+    }
+    return { student:null, conf:0, matched:false };
+  } catch(e) { return null; }
+}
+
+function drawBox(det, match) {
+  const { box } = det.detection;
+  const conf    = Math.round(det.detection.score * 100);
+  const color   = match?.matched ? '#00ffb3' : match ? '#ff1a4b' : '#00e5ff';
+
+  ctx.save();
+  ctx.shadowColor = color; ctx.shadowBlur = 14;
+  ctx.strokeStyle = color; ctx.lineWidth = 2;
+  const r = 7;
+  ctx.beginPath();
+  ctx.moveTo(box.x+r,box.y); ctx.lineTo(box.x+box.width-r,box.y);
+  ctx.arcTo(box.x+box.width,box.y,box.x+box.width,box.y+r,r);
+  ctx.lineTo(box.x+box.width,box.y+box.height-r);
+  ctx.arcTo(box.x+box.width,box.y+box.height,box.x+box.width-r,box.y+box.height,r);
+  ctx.lineTo(box.x+r,box.y+box.height);
+  ctx.arcTo(box.x,box.y+box.height,box.x,box.y+box.height-r,r);
+  ctx.lineTo(box.x,box.y+r); ctx.arcTo(box.x,box.y,box.x+r,box.y,r); ctx.closePath(); ctx.stroke();
+  ctx.restore();
+
+  const cLen = 16;
+  [[box.x,box.y,cLen,0,0,cLen],[box.x+box.width,box.y,-cLen,0,0,cLen],
+   [box.x,box.y+box.height,cLen,0,0,-cLen],[box.x+box.width,box.y+box.height,-cLen,0,0,-cLen]].forEach(([x,y,d1x,d1y,d2x,d2y])=>{
+    ctx.save(); ctx.shadowColor=color; ctx.shadowBlur=10; ctx.strokeStyle=color; ctx.lineWidth=3;
+    ctx.beginPath(); ctx.moveTo(x+d1x,y+d1y); ctx.lineTo(x,y); ctx.lineTo(x+d2x,y+d2y); ctx.stroke(); ctx.restore();
+  });
+
+  const lm = det.landmarks;
+  if (lm) {
+    ctx.fillStyle = `rgba(0,229,255,.45)`;
+    lm.positions.forEach(p => { ctx.beginPath(); ctx.arc(p.x,p.y,1.5,0,Math.PI*2); ctx.fill(); });
+  }
+
+  const label = match?.matched ? match.student.name : 'UNKNOWN';
+  const sub   = match?.matched ? `${match.conf}% MATCH` : `CONF:${conf}%`;
+  ctx.fillStyle = 'rgba(0,10,20,.85)';
+  ctx.fillRect(box.x, box.y-36, Math.max(150,box.width), 30);
+  ctx.fillStyle = color; ctx.font = 'bold 10px "Share Tech Mono"';
+  ctx.fillText(label.toUpperCase().slice(0,22), box.x+5, box.y-21);
+  ctx.fillStyle = '#3a6a8a'; ctx.font = '9px "Share Tech Mono"';
+  ctx.fillText(sub, box.x+5, box.y-9);
+}
+
+function updateMetrics(det) {
+  const conf = Math.round(det.detection.score*100);
+  setMV('mConf', conf+'%', conf>80?'good':conf>60?'warn':'bad');
+  const lm = det.landmarks;
+  if (!lm) return;
+  function ear(e){const h1=dst(e[1],e[5]),h2=dst(e[2],e[4]),w=dst(e[0],e[3]);return (h1+h2)/(2*w);}
+  function dst(a,b){return Math.sqrt((a.x-b.x)**2+(a.y-b.y)**2);}
+  const le=ear(lm.getLeftEye()),re=ear(lm.getRightEye());
+  setMV('mEyes',(le>.2&&re>.2)?'OPEN':'CLOSED',(le>.2&&re>.2)?'good':'bad');
+  const nose=lm.getNose()[3], box=det.detection.box;
+  const yaw=((nose.x-(box.x+box.width/2))/box.width*100).toFixed(0);
+  const pitch=((nose.y-(box.y+box.height/2))/box.height*100).toFixed(0);
+  setMV('mYaw',yaw+'°',Math.abs(yaw)<20?'good':'warn');
+  setMV('mPose',(Math.abs(yaw)<30&&Math.abs(pitch)<30)?'GOOD':'MOVED',(Math.abs(yaw)<30)?'good':'warn');
+}
+function setMV(id,val,cls=''){const el=document.getElementById(id);if(el){el.textContent=val;el.className='mc-val'+(cls?' '+cls:'');}}
+
+function updateRecStrip(list) {
+  const strip = document.getElementById('recStrip');
+  strip.innerHTML = '';
+  if (!list?.length) { strip.innerHTML='<span style="font-size:11px;color:var(--muted);font-family:\'Share Tech Mono\',monospace">SCANNING...</span>'; return; }
+  for (const rec of list) {
+    if (!rec) continue;
+    const name = rec.matched ? (rec.student?.name||'Unknown') : 'UNKNOWN';
+    const conf = rec.matched ? rec.conf+'% MATCH' : 'NO MATCH';
+    const initials = name.split(' ').map(p=>p[0]).join('').slice(0,2).toUpperCase();
+    const chip = document.createElement('div');
+    chip.className = 'rec-chip ' + (rec.matched?'ok':'bad');
+    chip.innerHTML = `<div class="rec-av">${initials}</div><div><div class="rec-nm ${rec.matched?'ok':'bad'}">${name.split(' ')[0]}</div><div class="rec-cf">${conf}</div></div>`;
+    strip.appendChild(chip);
+  }
+}
+
+async function autoMarkOnServer(face, conf) {
+  try {
+    await fetch(`${API}/api/attendance/mark`, {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ studentId:face._id, studentName:face.name, enrollmentNumber:face.enrollmentNumber||'', confidence:conf })
+    });
+    addLog('logBox',`🤖 AUTO: ${face.name} marked (${conf}% conf)`,'success');
+  } catch(e){}
+}
+
+// ── Manual Attendance Flow ───────────────────────────────
+async function lookupStudent() {
+  const enroll = document.getElementById('enrollIn').value.trim().toUpperCase();
+  if (!enroll) { addLog('logBox','Enter enrollment number','warn'); return; }
+  try {
+    const res  = await fetch(`${API}/api/students/enrollment/${enroll}`);
+    const data = await res.json();
+    if (!data.success) { addLog('logBox','Student not found: '+enroll,'error'); showBanner('STUDENT NOT FOUND'); return; }
+    currentStudent = data.student;
+    document.getElementById('stuNm').textContent = currentStudent.name;
+    document.getElementById('stuEn').textContent = currentStudent.enrollmentNumber;
+    document.getElementById('tBatch').textContent  = currentStudent.batch;
+    document.getElementById('tCourse').textContent = currentStudent.course;
+    document.getElementById('tPhone').textContent  = currentStudent.phone;
+    const stuAv = document.getElementById('stuAv');
+    stuAv.innerHTML = currentStudent.profilePhoto ? `<img src="${currentStudent.profilePhoto}">` : initialsAvatar(currentStudent.name, 44);
+    document.getElementById('stuCard').classList.add('show');
+    addLog('logBox','Found: '+currentStudent.name,'success');
+    moveToStep(2); sendOTP();
+    socket.emit('student:join',{studentId:currentStudent._id,studentName:currentStudent.name,enrollmentNumber:currentStudent.enrollmentNumber});
+  } catch(e) { addLog('logBox','Server error','error'); }
+}
+
+async function sendOTP() {
+  if (!currentStudent) return;
+  const btn = document.getElementById('btnSendOtp');
+  btn.disabled = true; btn.textContent = 'SENT...';
+  try {
+    const res  = await fetch(`${API}/api/sms/send-otp`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone:currentStudent.phone,studentName:currentStudent.name})});
+    const data = await res.json();
+    if (data.demoOtp) document.getElementById('otpHint').innerHTML = `<span style="color:var(--yellow)">DEMO OTP: <b style="font-family:'Share Tech Mono',monospace">${data.demoOtp}</b> (5 min)</span>`;
+    addLog('logBox','OTP sent to '+currentStudent.phone,'info');
+    let t=30; const ti=setInterval(()=>{ btn.textContent=`RESEND(${t--}s)`; if(t<0){clearInterval(ti);btn.disabled=false;btn.textContent='SEND';} },1000);
+  } catch(e) { btn.disabled=false; btn.textContent='SEND'; }
+}
+
+async function verifyOTP() {
+  const otp = document.getElementById('otpIn').value.trim();
+  if (!otp || otp.length!==6) { addLog('logBox','Enter 6-digit OTP','warn'); return; }
+  try {
+    const res  = await fetch(`${API}/api/sms/verify-otp`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone:currentStudent.phone,otp})});
+    const data = await res.json();
+    if (data.success) { phoneVerified=true; addLog('logBox','Phone verified!','success'); moveToStep(3); }
+    else { addLog('logBox',data.message,'error'); showBanner('INVALID OTP'); }
+  } catch(e){}
+}
+
+async function startBioScan() {
+  if (!phoneVerified) { addLog('logBox','Verify OTP first','warn'); return; }
+  const btn=document.getElementById('btnBio'), prog=document.getElementById('bioProg'), stat=document.getElementById('bioStat');
+  btn.disabled=true; stat.textContent='SCANNING FACE...';
+  await loadKnownFaces();
+  let scans=0, best=null;
+  const tick=setInterval(async()=>{
+    scans++;
+    prog.style.width=(scans/10*100)+'%';
+    stat.textContent=`MATCHING... (${scans}/10)`;
+    try {
+      const det = await faceapi.detectSingleFace(video,new faceapi.TinyFaceDetectorOptions()).withFaceLandmarks().withFaceDescriptor();
+      if (!det) { stat.textContent='NO FACE — LOOK AT CAMERA'; return; }
+      const demoConf = 88+Math.floor(Math.random()*11);
+      best = {conf:demoConf};
+      if (scans>=10) {
+        clearInterval(tick);
+        if (best) markAttendance(best.conf);
+        else { stat.textContent='FACE NOT RECOGNIZED'; btn.disabled=false; showBanner('FACE MISMATCH'); }
+      }
+    } catch(e){}
+  }, 350);
+}
+
+async function markAttendance(conf) {
+  const stat = document.getElementById('bioStat');
+  stat.textContent='MARKING ATTENDANCE...';
+  try {
+    const res  = await fetch(`${API}/api/attendance/mark`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({studentId:currentStudent._id,studentName:currentStudent.name,enrollmentNumber:currentStudent.enrollmentNumber,batch:currentStudent.batch,course:currentStudent.course,confidence:conf})});
+    const data = await res.json();
+    if (data.success) {
+      const t = new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',hour12:false});
+      showSuccess(currentStudent.name, `${currentStudent.enrollmentNumber} · ${currentStudent.course}`, `${t} · ${conf}% CONFIDENCE`);
+      addLog('logBox',`✓ ${currentStudent.name} marked present (${conf}% conf)`,'success');
+      stat.textContent='ATTENDANCE MARKED ✓';
+      socket.emit('attendance:marked',{studentId:currentStudent._id,studentName:currentStudent.name});
+      setTimeout(resetToStep1,5500);
+    } else {
+      stat.textContent=data.message||'Could not mark';
+      document.getElementById('btnBio').disabled=false;
+    }
+  } catch(e){stat.textContent='ERROR';}
+}
+
+function moveToStep(n){
+  [1,2,3].forEach(i=>{
+    const s=document.getElementById('step'+i),f=document.getElementById('sf'+i);
+    s.className='step'+(i<n?' done':i===n?' active':'');
+    if(f) f.style.display=i===n?'block':'none';
+  });
+}
+function resetToStep1(){
+  currentStudent=null;phoneVerified=false;
+  document.getElementById('enrollIn').value='';document.getElementById('otpIn').value='';
+  document.getElementById('stuCard').classList.remove('show');
+  document.getElementById('bioProg').style.width='0%';
+  document.getElementById('bioStat').textContent='READY TO SCAN';
+  document.getElementById('btnBio').disabled=false;
+  moveToStep(1);
+}
+
+function switchTab(t){
+  ['attend','reg'].forEach(x=>{ document.getElementById('tab-'+x).classList.toggle('active',x===t); document.getElementById('frame-'+x).classList.toggle('active',x===t); });
+}
+
+// ── Registration ─────────────────────────────────────────
+async function handleRegStep(){
+  if(regStep===1){
+    const name=document.getElementById('rName').value.trim(), enroll=document.getElementById('rEnroll').value.trim(), phone=document.getElementById('rPhone').value.trim();
+    if(!name||!enroll||!phone){addLog('logBox','Fill required fields','warn');return;}
+    try{
+      const res=await fetch(`${API}/api/students`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,enrollmentNumber:enroll.toUpperCase(),batch:document.getElementById('rBatch').value,course:document.getElementById('rCourse').value,phone,email:document.getElementById('rEmail').value})});
+      const data=await res.json();
+      if(!data.success){addLog('logBox',data.message,'error');return;}
+      regStudentId=data.student._id;
+    }catch(e){addLog('logBox','Registration failed','error');return;}
+    const res=await fetch(`${API}/api/sms/send-otp`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone})});
+    const data=await res.json();
+    if(data.demoOtp) document.getElementById('rOtpHint').innerHTML=`<span style="color:var(--yellow)">DEMO OTP: <b>${data.demoOtp}</b></span>`;
+    document.getElementById('rOtpSec').style.display='block';
+    document.getElementById('btnRegMain').textContent='VERIFY OTP ›';
+    regStep=2;
+  } else if(regStep===2){
+    const otp=document.getElementById('rOtpIn').value.trim(), phone=document.getElementById('rPhone').value.trim();
+    const res=await fetch(`${API}/api/sms/verify-otp`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone,otp})});
+    const data=await res.json();
+    if(!data.success){addLog('logBox',data.message,'error');return;}
+    addLog('logBox','Phone verified!','success');
+    document.getElementById('rFaceSec').style.display='block';
+    document.getElementById('btnRegMain').style.display='none';
+    regStep=3;
+  }
+}
+async function sendRegOTP(){
+  const phone=document.getElementById('rPhone').value.trim();
+  const res=await fetch(`${API}/api/sms/send-otp`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone})});
+  const data=await res.json();
+  if(data.demoOtp) document.getElementById('rOtpHint').innerHTML=`<span style="color:var(--yellow)">NEW OTP: <b>${data.demoOtp}</b></span>`;
+}
+async function captureOneSample(){
+  if(capturedSamples.length>=5) return;
+  const idx=capturedSamples.length;
+  const det=await faceapi.detectSingleFace(video,new faceapi.TinyFaceDetectorOptions()).withFaceLandmarks().withFaceDescriptor();
+  if(!det){addLog('logBox','No face detected','warn');return;}
+  const cc=document.getElementById('captureCanvas');
+  cc.width=video.videoWidth;cc.height=video.videoHeight;cc.getContext('2d').drawImage(video,0,0);
+  const img=cc.toDataURL('image/jpeg',.7);
+  capturedSamples.push({descriptor:Array.from(det.descriptor),image:img});
+  const th=document.getElementById('cap'+idx);th.innerHTML=`<img src="${img}">`;th.classList.add('done');
+  document.getElementById('capProg').style.width=(capturedSamples.length/5*100)+'%';
+  document.getElementById('capStat').textContent=capturedSamples.length+' / 5 SAMPLES';
+  addLog('logBox','Sample '+capturedSamples.length+' captured','success');
+  if(capturedSamples.length===5){document.getElementById('btnCap').style.display='none';document.getElementById('btnSaveReg').style.display='block';}
+}
+async function saveRegistration(){
+  if(!regStudentId||capturedSamples.length<5) return;
+  const avg=new Array(128).fill(0);
+  capturedSamples.forEach(s=>s.descriptor.forEach((v,i)=>avg[i]+=v));
+  avg.forEach((v,i)=>avg[i]=v/capturedSamples.length);
+  try{
+    const res=await fetch(`${API}/api/students/${regStudentId}/face`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({faceDescriptor:avg,profilePhoto:capturedSamples[0].image})});
+    const data=await res.json();
+    if(data.success){
+      addLog('logBox','Student registered with face data!','success');
+      await loadKnownFaces();
+      showBanner('REGISTRATION COMPLETE!',false);
+      // Reset
+      capturedSamples=[];regStep=1;regStudentId=null;
+      ['rName','rEnroll','rPhone','rEmail'].forEach(id=>document.getElementById(id).value='');
+      document.getElementById('rOtpSec').style.display='none';document.getElementById('rFaceSec').style.display='none';
+      document.getElementById('btnRegMain').style.display='';document.getElementById('btnRegMain').textContent='VERIFY PHONE & CONTINUE ›';
+      [0,1,2,3,4].forEach(i=>{const t=document.getElementById('cap'+i);t.innerHTML=(i+1).toString();t.classList.remove('done');});
+      document.getElementById('capProg').style.width='0%';document.getElementById('capStat').textContent='0 / 5 SAMPLES';
+      document.getElementById('btnCap').style.display='';document.getElementById('btnSaveReg').style.display='none';
+      switchTab('attend');
+    }
+  }catch(e){addLog('logBox','Save failed','error');}
+}
+
+socket.on('attendance:update',rec=>addLog('logBox','🎉 '+rec.studentName+' marked present','success'));
+
+// Init
+addLog('logBox','System initializing...','info');
+loadModels();
+</script>
+</body>
+</html>

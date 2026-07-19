@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NeuraScan — Admin Monitor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;600;800;900&family=Exo+2:wght@300;400;600;800&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/style.css">
+<script src="/socket.io/socket.io.js"></script>
+<style>
+body { overflow: hidden; }
+.app { position:relative;z-index:2;display:grid;grid-template-rows:62px 1fr;height:100vh; }
+.main-layout { display:grid;grid-template-columns:270px 1fr 310px;height:100%;overflow:hidden; }
+
+/* Login */
+#loginOv { position:fixed;inset:0;background:rgba(2,5,9,.97);display:flex;align-items:center;justify-content:center;z-index:9998; }
+.login-card { background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:44px;width:380px;text-align:center;box-shadow:0 0 60px rgba(0,180,255,.1); }
+.login-icon { font-size:44px;margin-bottom:18px; }
+.login-card h2 { font-family:'Orbitron',monospace;font-size:16px;color:var(--accent);letter-spacing:3px;margin-bottom:4px; }
+.login-card p { font-size:10px;color:var(--muted);letter-spacing:3px;margin-bottom:28px; }
+.login-err { color:var(--red);font-size:11px;margin-top:8px;display:none; }
+.demo-hint { font-size:10px;color:var(--muted);margin-top:10px;font-family:'Share Tech Mono',monospace; }
+
+/* Header extras */
+.h-stats { display:flex;gap:18px; }
+.hst { text-align:center; }
+.hst-n { font-family:'Orbitron',monospace;font-size:18px;font-weight:800;color:var(--accent);line-height:1; }
+.hst-n.green{color:var(--green)} .hst-n.red{color:var(--red)} .hst-n.yellow{color:var(--yellow)}
+.hst-l { font-size:8px;color:var(--muted);letter-spacing:2px; }
+.live-badge { display:flex;align-items:center;gap:5px;font-family:'Share Tech Mono',monospace;font-size:10px;color:var(--red);letter-spacing:2px;background:rgba(255,26,75,.1);border:1px solid rgba(255,26,75,.3);padding:4px 12px;border-radius:20px; }
+.live-dot { width:6px;height:6px;border-radius:50%;background:var(--red);animation:dBlink 1s infinite; }
+@keyframes dBlink{0%,100%{opacity:1}50%{opacity:0}}
+
+/* Left sidebar */
+.sidebar { border-right:1px solid var(--border);background:var(--bg2);display:flex;flex-direction:column;overflow:hidden; }
+.sb-head { padding:13px 14px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;flex-shrink:0; }
+.sb-title { font-family:'Orbitron',monospace;font-size:10px;color:var(--accent);letter-spacing:3px; }
+.sb-badge { font-family:'Share Tech Mono',monospace;font-size:9px;background:rgba(0,180,255,.1);border:1px solid rgba(0,180,255,.2);color:var(--accent);padding:2px 8px;border-radius:10px; }
+.sb-search { padding:8px 12px;border-bottom:1px solid var(--border);flex-shrink:0; }
+.sb-search input { width:100%;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:7px 10px;font-size:12px;color:var(--text);outline:none;transition:border-color .2s;cursor:none; }
+.sb-search input:focus { border-color:var(--accent); }
+.filter-row { display:flex;padding:6px 12px;gap:5px;border-bottom:1px solid var(--border);flex-shrink:0; }
+.f-tab { font-family:'Orbitron',monospace;font-size:8px;color:var(--muted);letter-spacing:1px;padding:4px 8px;border:1px solid var(--border);border-radius:4px;cursor:none;transition:all .2s;background:transparent; }
+.f-tab.active,.f-tab:hover { border-color:var(--accent);color:var(--accent);background:rgba(0,180,255,.05); }
+.sb-list { flex:1;overflow-y:auto;padding:6px; }
+.sb-list::-webkit-scrollbar{width:3px} .sb-list::-webkit-scrollbar-thumb{background:var(--border2)}
+.sb-row {
+  display:flex;align-items:center;gap:9px;background:var(--surface);border:1px solid var(--border);
+  border-radius:9px;padding:10px 11px;margin-bottom:6px;cursor:none;transition:all .2s;
+}
+.sb-row:hover { border-color:var(--accent);background:rgba(0,180,255,.03); }
+.sb-row.selected { border-color:var(--accent);background:rgba(0,180,255,.06);box-shadow:0 0 18px rgba(0,180,255,.1); }
+.sb-row.present { border-left:3px solid var(--green); }
+.sb-row.absent  { border-left:3px solid var(--red); }
+.sb-row.late    { border-left:3px solid var(--yellow); }
+.sb-av { width:36px;height:36px;border-radius:8px;background:var(--border);overflow:hidden;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:12px; }
+.sb-av img{width:100%;height:100%;object-fit:cover}
+.sb-info { flex:1;min-width:0; }
+.sb-nm { font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis; }
+.sb-en { font-family:'Share Tech Mono',monospace;font-size:9px;color:var(--muted); }
+
+/* Middle area */
+.mid-area { display:flex;flex-direction:column;overflow:hidden; }
+.tab-bar { display:flex;border-bottom:1px solid var(--border);background:rgba(5,12,20,.8);flex-shrink:0; }
+.tb { font-family:'Orbitron',monospace;font-size:9px;color:var(--muted);letter-spacing:2px;padding:12px 18px;cursor:none;border-bottom:2px solid transparent;transition:all .2s; }
+.tb:hover{color:var(--text)} .tb.active{color:var(--accent);border-bottom-color:var(--accent);}
+
+.grid-wrap { flex:1;overflow-y:auto;padding:14px; }
+.grid-wrap::-webkit-scrollbar{width:3px} .grid-wrap::-webkit-scrollbar-thumb{background:var(--border2)}
+.gc { display:flex;align-items:center;justify-content:space-between;margin-bottom:12px; }
+.gc-lbl { font-family:'Orbitron',monospace;font-size:9px;color:var(--muted);letter-spacing:2px; }
+.gc-btns { display:flex;gap:6px; }
+.gc-btn { font-family:'Orbitron',monospace;font-size:8px;color:var(--muted);letter-spacing:1px;padding:4px 9px;border:1px solid var(--border);border-radius:4px;cursor:none;transition:all .2s;background:transparent; }
+.gc-btn:hover,.gc-btn.active { border-color:var(--accent);color:var(--accent); }
+.live-grid { display:grid;grid-template-columns:repeat(auto-fill,minmax(185px,1fr));gap:10px; }
+.lt {
+  background:var(--surface);border:1px solid var(--border);border-radius:11px;
+  overflow:hidden;cursor:none;transition:all .3s;position:relative;
+}
+.lt:hover { border-color:var(--accent);transform:translateY(-2px);box-shadow:0 8px 28px rgba(0,180,255,.1); }
+.lt.selected { border-color:var(--accent);box-shadow:0 0 22px rgba(0,180,255,.2); }
+.lt.present { border-color:rgba(0,255,179,.25); }
+.lt.absent  { border-color:rgba(255,26,75,.15); }
+.lt-face { height:130px;background:var(--bg);position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;font-size:36px; }
+.lt-face img{width:100%;height:100%;object-fit:cover}
+.lt-face-ov { position:absolute;inset:0;background:linear-gradient(to bottom,transparent 60%,rgba(2,4,8,.9)); }
+.lt-badge { position:absolute;top:7px;right:7px;font-family:'Orbitron',monospace;font-size:7px;letter-spacing:1px;padding:2px 7px;border-radius:20px; }
+.lt-badge.present{background:rgba(0,255,179,.2);color:var(--green);border:1px solid rgba(0,255,179,.3)}
+.lt-badge.absent{background:rgba(255,26,75,.2);color:var(--red);border:1px solid rgba(255,26,75,.3)}
+.lt-badge.late{background:rgba(255,204,0,.2);color:var(--yellow);border:1px solid rgba(255,204,0,.3)}
+.lt-verified{position:absolute;top:7px;left:7px;width:18px;height:18px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:9px}
+.lt-verified.ok{background:rgba(0,255,179,.2);border:1px solid var(--green)}
+.lt-verified.no{background:rgba(255,26,75,.2);border:1px solid var(--red)}
+.lt-time{position:absolute;bottom:7px;left:7px;font-family:'Share Tech Mono',monospace;font-size:8px;color:rgba(255,255,255,.5)}
+.lt-info{padding:8px 10px}
+.lt-nm{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lt-meta{display:flex;justify-content:space-between;margin-top:3px}
+.lt-en{font-family:'Share Tech Mono',monospace;font-size:8px;color:var(--muted)}
+.lt-co{font-size:8px;color:var(--muted)}
+
+/* Movement log */
+.mv-entry { display:flex;align-items:center;gap:10px;padding:9px 11px;background:var(--surface);border:1px solid var(--border);border-radius:8px;margin-bottom:6px;transition:all .2s; }
+.mv-entry:hover{border-color:rgba(0,180,255,.2)}
+.mv-entry.in{border-left:3px solid var(--green)} .mv-entry.out{border-left:3px solid var(--red)}
+.mv-av{width:30px;height:30px;border-radius:6px;background:var(--border);overflow:hidden;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:11px}
+.mv-av img{width:100%;height:100%;object-fit:cover}
+.mv-nm{font-size:12px;font-weight:600} .mv-dt{font-size:9px;color:var(--muted);font-family:'Share Tech Mono',monospace}
+.mv-badge{font-family:'Orbitron',monospace;font-size:8px;padding:2px 7px;border-radius:4px}
+.mv-badge.in{background:rgba(0,255,179,.1);color:var(--green);border:1px solid rgba(0,255,179,.2)}
+.mv-badge.out{background:rgba(255,26,75,.1);color:var(--red);border:1px solid rgba(255,26,75,.2)}
+.mv-time{font-family:'Share Tech Mono',monospace;font-size:9px;color:var(--muted);margin-left:auto}
+
+/* Right detail */
+.detail { border-left:1px solid var(--border);background:var(--bg2);display:flex;flex-direction:column;overflow:hidden; }
+.detail-hd { padding:14px 16px;border-bottom:1px solid var(--border);flex-shrink:0;display:flex;align-items:center;justify-content:space-between; }
+.detail-title { font-family:'Orbitron',monospace;font-size:10px;color:var(--accent);letter-spacing:3px; }
+.detail-body { flex:1;overflow-y:auto;padding:14px; }
+.detail-body::-webkit-scrollbar{width:3px} .detail-body::-webkit-scrollbar-thumb{background:var(--border2)}
+.d-face { width:100%;height:180px;border-radius:11px;background:var(--surface);overflow:hidden;border:2px solid var(--border);margin-bottom:13px;position:relative;display:flex;align-items:center;justify-content:center;font-size:52px; }
+.d-face img{width:100%;height:100%;object-fit:cover}
+.d-face-ov{position:absolute;inset:0;background:linear-gradient(to bottom,transparent 50%,rgba(2,4,8,.95))}
+.d-face-nm{position:absolute;bottom:10px;left:10px;font-family:'Orbitron',monospace;font-size:11px;font-weight:700;letter-spacing:1px}
+.d-face-chip{position:absolute;top:8px;right:8px;font-family:'Orbitron',monospace;font-size:7px;letter-spacing:2px;padding:3px 9px;border-radius:20px}
+.ds-title{font-family:'Orbitron',monospace;font-size:8px;color:var(--muted);letter-spacing:3px;margin:12px 0 6px;display:flex;align-items:center;gap:8px}
+.ds-title::after{content:'';flex:1;height:1px;background:var(--border)}
+.d-row{display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid rgba(14,45,74,.4)}
+.d-lbl{font-size:9px;color:var(--muted);letter-spacing:1px} .d-val{font-size:11px;font-weight:600}
+.d-val.hl{color:var(--accent)} .d-val.good{color:var(--green)} .d-val.bad{color:var(--red)}
+.action-btns{padding:10px 14px;border-top:1px solid var(--border);display:flex;gap:6px;flex-shrink:0}
+.act-btn{flex:1;padding:8px;font-family:'Orbitron',monospace;font-size:8px;letter-spacing:1px;border-radius:7px;cursor:none;transition:all .2s;font-weight:700}
+.act-btn.prim{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#000;border:none}
+.act-btn.prim:hover{box-shadow:0 0 18px rgba(0,180,255,.3)}
+.act-btn.danger{background:transparent;border:1px solid rgba(255,26,75,.3);color:var(--red)}
+.act-btn.danger:hover{background:rgba(255,26,75,.07)}
+.act-btn.warn2{background:transparent;border:1px solid rgba(255,204,0,.3);color:var(--yellow)}
+.act-btn.warn2:hover{background:rgba(255,204,0,.07)}
+.empty-detail{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:30px;text-align:center;color:var(--muted)}
+.empty-icon{font-size:44px;margin-bottom:12px;opacity:.35}
+.empty-txt{font-family:'Orbitron',monospace;font-size:9px;letter-spacing:2px;opacity:.45}
+
+/* Live camera feed from student */
+#liveFeedWrap{display:none;border-radius:9px;overflow:hidden;border:1px solid var(--border);margin-bottom:10px}
+#liveFeedImg{width:100%;display:block;border-radius:9px}
+
+@keyframes newPulse{0%{box-shadow:0 0 0 0 rgba(0,255,179,.5)}100%{box-shadow:0 0 0 20px transparent}}
+.lt.new-arrival{animation:newPulse .8s ease-out 3}
+
+/* Stats */
+.stats-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.stat-card{background:var(--surface);border:1px solid var(--border);border-radius:11px;padding:16px}
+.stat-card-title{font-family:'Orbitron',monospace;font-size:9px;color:var(--muted);letter-spacing:2px;margin-bottom:12px}
+</style>
+</head>
+<body>
+<canvas id="bgCanvas"></canvas>
+<div id="cursorOuter"></div>
+<div id="cursorInner"></div>
+<div class="corner tl"></div><div class="corner tr"></div>
+<div class="corner bl"></div><div class="corner br"></div>
+
+<!-- Login -->
+<div id="loginOv">
+  <div class="login-card">
+    <div class="login-icon">🔐</div>
+    <h2>ADMIN ACCESS</h2>
+    <p>RESTRICTED · AUTHORISED PERSONNEL ONLY</p>
+    <input class="form-input" type="text" id="lUser" placeholder="Username" style="margin-bottom:10px">
+    <input class="form-input" type="password" id="lPass" placeholder="Password" onkeydown="if(event.key==='Enter')doLogin()">
+    <button class="btn-primary" style="margin-top:12px" onclick="doLogin()">ACCESS SYSTEM</button>
+    <div class="login-err" id="lErr">Invalid credentials.</div>
+    <div class="demo-hint">admin / admin123 &nbsp;|&nbsp; hod / hod123</div>
+  </div>
+</div>
+
+<div class="app">
+  <header class="ns-header">
+    <div class="ns-logo">
+      <div class="ns-logo-box" style="border-color:var(--red);box-shadow:0 0 20px rgba(255,26,75,.25)">🛡</div>
+      <div class="ns-logo-text">
+        <h1 style="background:linear-gradient(90deg,var(--red),var(--orange));-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text">ADMIN MONITOR</h1>
+        <p>HOD CONTROL PANEL · REAL-TIME</p>
+      </div>
+    </div>
+    <div class="h-stats">
+      <div class="hst"><div class="hst-n green" id="hP">0</div><div class="hst-l">PRESENT</div></div>
+      <div class="hst"><div class="hst-n red"   id="hA">0</div><div class="hst-l">ABSENT</div></div>
+      <div class="hst"><div class="hst-n yellow" id="hL">0</div><div class="hst-l">LATE</div></div>
+      <div class="hst"><div class="hst-n"        id="hT">0</div><div class="hst-l">TOTAL</div></div>
+      <div class="hst"><div class="hst-n"        id="hR">—%</div><div class="hst-l">RATE</div></div>
+    </div>
+    <div class="ns-nav">
+      <div class="live-badge"><div class="live-dot"></div>LIVE</div>
+      <span class="ns-time" id="nsTime">--:--:--</span>
+      <a href="/">STUDENT</a>
+      <a href="/admin" class="active">ADMIN</a>
+      <a href="/hod">HOD</a>
+      <button onclick="doLogout()" style="border-color:rgba(255,26,75,.4);color:var(--red)">LOGOUT</button>
+    </div>
+  </header>
+
+  <div class="main-layout">
+    <!-- LEFT: Student List -->
+    <div class="sidebar">
+      <div class="sb-head"><div class="sb-title">STUDENTS</div><div class="sb-badge" id="sbCount">0</div></div>
+      <div class="sb-search"><input placeholder="🔍 Search name or enroll..." oninput="filterStu(this.value)"></div>
+      <div class="filter-row">
+        <button class="f-tab active" onclick="setFilter('all',this)">ALL</button>
+        <button class="f-tab" onclick="setFilter('present',this)">PRESENT</button>
+        <button class="f-tab" onclick="setFilter('absent',this)">ABSENT</button>
+        <button class="f-tab" onclick="setFilter('late',this)">LATE</button>
+      </div>
+      <div class="sb-list" id="sbList"></div>
+    </div>
+
+    <!-- MIDDLE: Tabs -->
+    <div class="mid-area">
+      <div class="tab-bar">
+        <div class="tb active" id="tbGrid" onclick="switchMidTab('grid')">LIVE GRID</div>
+        <div class="tb" id="tbMove" onclick="switchMidTab('move')">MOVEMENT LOG</div>
+        <div class="tb" id="tbStats" onclick="switchMidTab('stats')">STATISTICS</div>
+      </div>
+
+      <!-- Grid -->
+      <div id="panelGrid" class="grid-wrap">
+        <div class="gc">
+          <div class="gc-lbl">REAL-TIME STUDENT STATUS</div>
+          <div class="gc-btns">
+            <button class="gc-btn active" id="sortA" onclick="sortGrid('name')">A–Z</button>
+            <button class="gc-btn" id="sortS" onclick="sortGrid('status')">STATUS</button>
+            <button class="gc-btn" id="sortT" onclick="sortGrid('time')">TIME</button>
+            <button class="gc-btn" onclick="refreshAll()">↻ REFRESH</button>
+          </div>
+        </div>
+        <div class="live-grid" id="liveGrid"></div>
+      </div>
+
+      <!-- Movement -->
+      <div id="panelMove" style="display:none;flex:1;overflow-y:auto;padding:14px">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+          <div style="font-family:'Orbitron',monospace;font-size:10px;color:var(--accent);letter-spacing:3px">MOVEMENT LOG — TODAY</div>
+          <button class="gc-btn" onclick="movements=[];renderMovement()">CLEAR</button>
+        </div>
+        <div id="mvList"></div>
+      </div>
+
+      <!-- Stats -->
+      <div id="panelStats" style="display:none;flex:1;overflow-y:auto;padding:14px">
+        <div class="stats-grid" id="statsContent"></div>
+      </div>
+    </div>
+
+    <!-- RIGHT: Detail -->
+    <div class="detail">
+      <div class="detail-hd">
+        <div class="detail-title">STUDENT DETAIL</div>
+        <button style="background:none;border:1px solid var(--border);color:var(--muted);border-radius:4px;padding:2px 8px;cursor:none;font-size:12px" onclick="clearSel()">✕</button>
+      </div>
+      <div class="empty-detail" id="emptyDet">
+        <div class="empty-icon">👤</div>
+        <div class="empty-txt">SELECT A STUDENT<br>TO VIEW DETAILS</div>
+      </div>
+      <div id="stuDet" style="display:none;flex-direction:column;height:100%;overflow:hidden">
+        <div class="detail-body" id="detBody"></div>
+        <div class="action-btns">
+          <button class="act-btn prim"   onclick="manualMark('PRESENT')">✓ MARK IN</button>
+          <button class="act-btn warn2"  onclick="manualMark('LATE')">⏰ LATE</button>
+          <button class="act-btn danger" onclick="manualMark('ABSENT')">✕ ABSENT</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="warnBanner"><span>⚠️</span><span id="warnText">Warning</span></div>
+
+<script src="/js/shared.js"></script>
+<script>
+const API = window.location.origin;
+const socket = io();
+let students = [], movements = [], selectedId = null, filterMode = 'all', searchQ = '', sortMode = 'name';
+
+initCursor(); initBgCanvas(); initClock();
+
+// ── Login ────────────────────────────────────────────────
+async function doLogin() {
+  const u = document.getElementById('lUser').value.trim();
+  const p = document.getElementById('lPass').value.trim();
+  const res = await fetch(`${API}/api/admin/login`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:u,password:p})});
+  const data = await res.json();
+  if (data.success) { document.getElementById('loginOv').style.display='none'; init(); }
+  else { document.getElementById('lErr').style.display='block'; }
+}
+async function doLogout() {
+  await fetch(`${API}/api/admin/logout`,{method:'POST'});
+  location.reload();
+}
+
+// ── Init ─────────────────────────────────────────────────
+async function init() {
+  await loadStudents();
+  socket.emit('join-admin');
+  socket.on('admin:attendance-update', d => { if(d.students) students=d.students; renderAll(); updateHStats(); });
+  socket.on('admin:new-student', s => { students.unshift({...s,status:'absent'}); renderAll(); updateHStats(); showBanner(`NEW: ${s.name} enrolled!`,false); });
+  socket.on('attendance:marked', rec => {
+    const idx = students.findIndex(s=>s._id===rec.studentId);
+    if(idx!==-1){students[idx].status=rec.status==='LATE'?'late':'present';students[idx].checkinTime=rec.time;}
+    movements.unshift(rec);
+    renderAll(); updateHStats(); renderMovement();
+    const tile=document.getElementById('tile-'+rec.studentId);
+    if(tile){tile.classList.add('new-arrival');setTimeout(()=>tile.classList.remove('new-arrival'),2500);}
+    showBanner(`${rec.studentName} marked ${rec.status||'PRESENT'}`,false);
+  });
+  setInterval(loadStudents, 15000);
+}
+
+async function loadStudents() {
+  try {
+    const res = await fetch(`${API}/api/admin/students`);
+    const data = await res.json();
+    if (data.success) { students = data.students; renderAll(); updateHStats(); }
+  } catch(e){}
+}
+
+function renderAll() { renderSbList(); renderLiveGrid(); renderStats(); document.getElementById('sbCount').textContent=students.length; }
+function refreshAll() { loadStudents(); showBanner('Refreshed',false); }
+
+// ── Header Stats ─────────────────────────────────────────
+function updateHStats() {
+  const present=students.filter(s=>s.status==='present').length;
+  const absent=students.filter(s=>s.status==='absent').length;
+  const late=students.filter(s=>s.status==='late').length;
+  const total=students.length;
+  document.getElementById('hP').textContent=present;
+  document.getElementById('hA').textContent=absent;
+  document.getElementById('hL').textContent=late;
+  document.getElementById('hT').textContent=total;
+  document.getElementById('hR').textContent=total?Math.round((present+late)/total*100)+'%':'—%';
+}
+
+// ── Filtered ─────────────────────────────────────────────
+function getFilt() {
+  return students.filter(s=>(filterMode==='all'||s.status===filterMode)&&(!searchQ||s.name.toLowerCase().includes(searchQ.toLowerCase())||s.enrollmentNumber.toLowerCase().includes(searchQ.toLowerCase())));
+}
+function filterStu(q){searchQ=q;renderAll();}
+function setFilter(m,el){filterMode=m;document.querySelectorAll('.f-tab').forEach(t=>t.classList.remove('active'));el.classList.add('active');renderAll();}
+
+// ── Sidebar List ─────────────────────────────────────────
+function renderSbList() {
+  const list = document.getElementById('sbList');
+  const filt = getFilt();
+  list.innerHTML = filt.length===0
+    ? '<div style="padding:16px;text-align:center;color:var(--muted);font-size:11px">No students found</div>'
+    : filt.map(s=>`
+      <div class="sb-row ${s.status} ${selectedId===s._id?'selected':''}" onclick="selectStu('${s._id}')">
+        <div class="sb-av">${s.profilePhoto?`<img src="${s.profilePhoto}">`:initialsAvatar(s.name,36)}</div>
+        <div class="sb-info">
+          <div class="sb-nm">${s.name}</div>
+          <div class="sb-en">${s.enrollmentNumber}</div>
+        </div>
+        <div class="status-pill ${s.status}">${s.status.toUpperCase()}</div>
+      </div>`).join('');
+}
+
+// ── Live Grid ─────────────────────────────────────────────
+function renderLiveGrid() {
+  const grid = document.getElementById('liveGrid');
+  let list = [...getFilt()];
+  if(sortMode==='name') list.sort((a,b)=>a.name.localeCompare(b.name));
+  else if(sortMode==='status') list.sort((a,b)=>({'present':0,'late':1,'absent':2}[a.status]-{'present':0,'late':1,'absent':2}[b.status]));
+  else if(sortMode==='time') list.sort((a,b)=>(a.checkinTime||'99:99').localeCompare(b.checkinTime||'99:99'));
+
+  grid.innerHTML = list.map(s=>`
+    <div class="lt ${s.status} ${selectedId===s._id?'selected':''}" onclick="selectStu('${s._id}')" id="tile-${s._id}">
+      <div class="lt-face">
+        ${s.profilePhoto?`<img src="${s.profilePhoto}">`:initialsAvatar(s.name,80)}
+        <div class="lt-face-ov"></div>
+        <div class="lt-verified ${s.isVerified?'ok':'no'}">${s.isVerified?'✓':'!'}</div>
+        <div class="lt-badge ${s.status}">${s.status.toUpperCase()}</div>
+        ${s.checkinTime?`<div class="lt-time">IN ${s.checkinTime}</div>`:''}
+      </div>
+      <div class="lt-info">
+        <div class="lt-nm">${s.name}</div>
+        <div class="lt-meta"><div class="lt-en">${s.enrollmentNumber}</div><div class="lt-co">${s.course}</div></div>
+      </div>
+    </div>`).join('');
+}
+function sortGrid(m){sortMode=m;['sortA','sortS','sortT'].forEach(id=>document.getElementById(id).classList.remove('active'));const map={name:'sortA',status:'sortS',time:'sortT'};if(map[m])document.getElementById(map[m]).classList.add('active');renderLiveGrid();}
+
+// ── Movement ─────────────────────────────────────────────
+function renderMovement() {
+  const mv = document.getElementById('mvList');
+  if(!movements.length){mv.innerHTML='<div style="padding:16px;text-align:center;color:var(--muted);font-size:11px">No movement recorded today</div>';return;}
+  mv.innerHTML = [...movements].reverse().map(m=>`
+    <div class="mv-entry in">
+      <div class="mv-av">${initialsAvatar(m.studentName||'?',30)}</div>
+      <div style="flex:1"><div class="mv-nm">${m.studentName||'?'}</div><div class="mv-dt">${m.enrollmentNumber||'—'} · ${m.location||'Entry Gate'} · ${m.confidence||100}% conf.</div></div>
+      <div class="mv-badge in">▲ IN</div>
+      <div class="mv-time">${m.time||new Date(m.markedAt||'').toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',hour12:false})}</div>
+    </div>`).join('');
+}
+
+// ── Stats ─────────────────────────────────────────────────
+function renderStats() {
+  const present=students.filter(s=>s.status==='present').length;
+  const absent=students.filter(s=>s.status==='absent').length;
+  const late=students.filter(s=>s.status==='late').length;
+  const total=students.length;
+  const rate=total?Math.round((present+late)/total*100):0;
+  const courses={};
+  students.forEach(s=>{if(!courses[s.course])courses[s.course]={total:0,present:0,late:0,absent:0};courses[s.course].total++;courses[s.course][s.status]++;});
+  const circ=(pct,color)=>{const r=36,ca=2*Math.PI*r,dash=ca*pct/100;return `<circle cx="50" cy="50" r="${r}" fill="none" stroke="${color}" stroke-width="10" stroke-dasharray="${dash} ${ca-dash}" stroke-dashoffset="${ca*.25}" stroke-linecap="round"/>`;};
+  document.getElementById('statsContent').innerHTML=`
+    <div class="stat-card" style="grid-column:1/-1">
+      <div class="stat-card-title">TODAY'S ATTENDANCE OVERVIEW</div>
+      <div style="display:flex;align-items:center;gap:24px">
+        <svg viewBox="0 0 100 100" width="90" height="90">
+          <circle cx="50" cy="50" r="36" fill="none" stroke="var(--border)" stroke-width="10"/>
+          ${circ(rate,'var(--green)')}
+          <text x="50" y="47" text-anchor="middle" font-family="Orbitron,monospace" font-size="14" fill="var(--accent)" font-weight="800">${rate}%</text>
+          <text x="50" y="60" text-anchor="middle" font-size="7" fill="var(--muted)">RATE</text>
+        </svg>
+        <div style="flex:1;display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <div style="background:rgba(0,255,179,.06);border:1px solid rgba(0,255,179,.2);border-radius:8px;padding:10px;text-align:center"><div style="font-family:'Orbitron',monospace;font-size:20px;color:var(--green)">${present}</div><div style="font-size:8px;color:var(--muted);letter-spacing:2px">PRESENT</div></div>
+          <div style="background:rgba(255,26,75,.06);border:1px solid rgba(255,26,75,.2);border-radius:8px;padding:10px;text-align:center"><div style="font-family:'Orbitron',monospace;font-size:20px;color:var(--red)">${absent}</div><div style="font-size:8px;color:var(--muted);letter-spacing:2px">ABSENT</div></div>
+          <div style="background:rgba(255,204,0,.06);border:1px solid rgba(255,204,0,.2);border-radius:8px;padding:10px;text-align:center"><div style="font-family:'Orbitron',monospace;font-size:20px;color:var(--yellow)">${late}</div><div style="font-size:8px;color:var(--muted);letter-spacing:2px">LATE</div></div>
+          <div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:10px;text-align:center"><div style="font-family:'Orbitron',monospace;font-size:20px;color:var(--accent)">${total}</div><div style="font-size:8px;color:var(--muted);letter-spacing:2px">TOTAL</div></div>
+        </div>
+      </div>
+    </div>
+    ${Object.entries(courses).map(([co,d])=>{const r=d.total?Math.round(d.present/d.total*100):0;return `
+    <div class="stat-card">
+      <div class="stat-card-title">${co}</div>
+      <div style="display:flex;justify-content:space-between;margin-bottom:6px"><span style="font-size:11px;color:var(--muted)">${d.present} present / ${d.total} total</span><span style="font-family:'Share Tech Mono',monospace;font-size:10px;color:var(--accent)">${r}%</span></div>
+      <div style="height:5px;background:var(--border);border-radius:3px;overflow:hidden"><div style="height:100%;background:linear-gradient(90deg,var(--green),var(--accent));width:${r}%;transition:width .5s;border-radius:3px"></div></div>
+    </div>`;}).join('')}`;
+}
+
+// ── Select Student ────────────────────────────────────────
+function selectStu(id) {
+  selectedId=id; renderSbList(); renderLiveGrid();
+  const s=students.find(x=>x._id===id); if(!s) return;
+  document.getElementById('emptyDet').style.display='none';
+  document.getElementById('stuDet').style.display='flex';
+  const attPct=s.totalDays?Math.round((s.presentDays||0)/s.totalDays*100):0;
+  const todayLogs=movements.filter(m=>m.studentId===id);
+  document.getElementById('detBody').innerHTML=`
+    <div class="d-face">
+      ${s.profilePhoto?`<img src="${s.profilePhoto}">`:initialsAvatar(s.name,80)}
+      <div class="d-face-ov"></div>
+      <div class="d-face-nm">${s.name}</div>
+      <div class="d-face-chip status-pill ${s.status}">${s.status.toUpperCase()}</div>
+    </div>
+    <div class="ds-title">IDENTITY</div>
+    <div class="d-row"><span class="d-lbl">FULL NAME</span><span class="d-val hl">${s.name}</span></div>
+    <div class="d-row"><span class="d-lbl">ENROLLMENT</span><span class="d-val hl">${s.enrollmentNumber}</span></div>
+    <div class="d-row"><span class="d-lbl">FACE VERIFIED</span><span class="d-val ${s.isVerified?'good':'bad'}">${s.isVerified?'✓ YES':'✕ NO'}</span></div>
+    <div class="ds-title">ACADEMIC</div>
+    <div class="d-row"><span class="d-lbl">COURSE</span><span class="d-val">${s.course}</span></div>
+    <div class="d-row"><span class="d-lbl">BATCH</span><span class="d-val">${s.batch||'—'}</span></div>
+    <div class="d-row"><span class="d-lbl">SECTION</span><span class="d-val">${s.section||'—'}</span></div>
+    <div class="ds-title">CONTACT</div>
+    <div class="d-row"><span class="d-lbl">MOBILE</span><span class="d-val">${s.phone||'—'}</span></div>
+    <div class="d-row"><span class="d-lbl">EMAIL</span><span class="d-val" style="font-size:10px">${s.email||'—'}</span></div>
+    <div class="d-row"><span class="d-lbl">GUARDIAN</span><span class="d-val">${s.guardian||'—'}</span></div>
+    <div class="ds-title">ATTENDANCE</div>
+    <div style="display:flex;align-items:center;gap:14px;margin-bottom:10px">
+      <svg viewBox="0 0 100 100" width="75" height="75">
+        <circle cx="50" cy="50" r="36" fill="none" stroke="var(--border)" stroke-width="10"/>
+        <circle cx="50" cy="50" r="36" fill="none" stroke="${attPct>=75?'var(--green)':attPct>=60?'var(--yellow)':'var(--red)'}" stroke-width="10" stroke-dasharray="${2*Math.PI*36*attPct/100} ${2*Math.PI*36*(1-attPct/100)}" stroke-dashoffset="${2*Math.PI*36*.25}" stroke-linecap="round"/>
+        <text x="50" y="47" text-anchor="middle" font-family="Orbitron,monospace" font-size="13" fill="${attPct>=75?'var(--green)':attPct>=60?'var(--yellow)':'var(--red)'}" font-weight="800">${attPct}%</text>
+        <text x="50" y="61" text-anchor="middle" font-size="7" fill="var(--muted)">ATTEND.</text>
+      </svg>
+      <div style="flex:1">
+        <div class="d-row" style="padding:4px 0"><span class="d-lbl">PRESENT</span><span class="d-val good">${s.presentDays||0}</span></div>
+        <div class="d-row" style="padding:4px 0"><span class="d-lbl">TOTAL DAYS</span><span class="d-val">${s.totalDays||0}</span></div>
+        <div class="d-row" style="padding:4px 0"><span class="d-lbl">TODAY</span><span class="d-val ${s.status}">${s.status.toUpperCase()}</span></div>
+        ${s.checkinTime?`<div class="d-row" style="padding:4px 0"><span class="d-lbl">CHECK-IN</span><span class="d-val hl">${s.checkinTime}</span></div>`:''}
+      </div>
+    </div>
+    ${todayLogs.length?`<div class="ds-title">TODAY'S LOG</div>${todayLogs.map(m=>`<div style="display:flex;align-items:center;gap:8px;padding:6px 9px;background:var(--surface);border-radius:6px;margin-bottom:4px;border-left:2px solid var(--green)"><span style="font-family:'Share Tech Mono',monospace;font-size:9px;color:var(--muted)">${m.time||'—'}</span><span style="font-size:11px;font-weight:600;color:var(--green)">▲ ENTRY</span><span style="font-size:9px;color:var(--muted);margin-left:auto">${m.confidence||100}%</span></div>`).join('')}`:''}`;
+}
+function clearSel(){selectedId=null;document.getElementById('emptyDet').style.display='flex';document.getElementById('stuDet').style.display='none';renderSbList();renderLiveGrid();}
+
+// ── Manual Mark ───────────────────────────────────────────
+async function manualMark(status) {
+  if(!selectedId) return;
+  await fetch(`${API}/api/admin/mark`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({studentId:selectedId,status})});
+  const idx=students.findIndex(s=>s._id===selectedId);
+  if(idx!==-1){students[idx].status=status.toLowerCase();if(status!=='ABSENT'){const t=new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',hour12:false});students[idx].checkinTime=t;movements.push({studentId:selectedId,studentName:students[idx].name,enrollmentNumber:students[idx].enrollmentNumber,type:'in',time:t,location:'Manual',confidence:100});renderMovement();}}
+  showBanner(`${students[idx]?.name||''} marked ${status}`,false);
+  renderAll();updateHStats();selectStu(selectedId);
+}
+
+// ── Tabs ──────────────────────────────────────────────────
+function switchMidTab(t){
+  ['grid','move','stats'].forEach(x=>{document.getElementById('panel'+x.charAt(0).toUpperCase()+x.slice(1)).style.display=x===t?'block':'none';document.getElementById('tb'+x.charAt(0).toUpperCase()+x.slice(1)).classList.toggle('active',x===t);});
+}
+</script>
+</body>
+</html>
